@@ -69,6 +69,20 @@ export interface DriverInput {
   photoUrl?: string;
 }
 
+export type DispatchErrorCode = 'geocode_rate_limit' | 'geocode_no_result' | 'geocode_failed';
+
+export class DispatchError extends Error {
+  code: DispatchErrorCode;
+  details?: string;
+
+  constructor(code: DispatchErrorCode, message: string, details?: string) {
+    super(message);
+    this.name = 'DispatchError';
+    this.code = code;
+    this.details = details;
+  }
+}
+
 interface DispatchContextValue {
   isReady: boolean;
   rides: Ride[];
@@ -119,14 +133,25 @@ const geocodeAddress = async (address: string): Promise<LocationPoint> => {
   });
 
   if (!response.ok) {
-    throw new Error(`Geokodierung fehlgeschlagen: ${response.status}`);
+    if (response.status === 429) {
+      throw new DispatchError(
+        'geocode_rate_limit',
+        'Das tägliche Limit des OpenStreetMap-Geokodierungsdienstes wurde erreicht.',
+      );
+    }
+
+    throw new DispatchError(
+      'geocode_failed',
+      'Die Adresse konnte nicht geokodiert werden. Bitte überprüfen Sie Ihre Eingabe.',
+      `Statuscode: ${response.status}`,
+    );
   }
 
   const results: Array<{ lat: string; lon: string } & Record<string, unknown>> = await response.json();
   const bestMatch = results[0];
 
   if (!bestMatch) {
-    throw new Error('Keine Treffer für die angegebene Adresse gefunden.');
+    throw new DispatchError('geocode_no_result', 'Für die angegebene Adresse wurde kein Treffer gefunden.');
   }
 
   return {
@@ -373,7 +398,11 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
         const result = await geocodeAddress(driverInput.baseAddress);
         coordinates = result.coordinates;
       } catch (error) {
-        console.warn('Adresse des Fahrers konnte nicht geokodiert werden. Es wird eine simulierte Position verwendet.', error);
+        const reason =
+          error instanceof DispatchError
+            ? error.message
+            : 'Adresse des Fahrers konnte nicht geokodiert werden.';
+        console.warn(`${reason} Es wird eine simulierte Position verwendet.`, error);
       }
     }
 

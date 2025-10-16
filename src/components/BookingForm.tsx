@@ -1,5 +1,5 @@
 import { FormEvent, useState } from 'react';
-import { useDispatchData } from '../context/DispatchContext';
+import { DispatchError, useDispatchData } from '../context/DispatchContext';
 
 interface FormState {
   passengerName: string;
@@ -59,6 +59,27 @@ export function BookingForm() {
     } catch (error) {
       console.error(error);
       setStatus('error');
+
+      if (error instanceof DispatchError) {
+        switch (error.code) {
+          case 'geocode_rate_limit':
+            setErrorMessage(
+              'Der OpenStreetMap-Geokodierungsdienst ist gerade ausgelastet. Bitte versuchen Sie es in ein paar Minuten erneut.',
+            );
+            break;
+          case 'geocode_no_result':
+            setErrorMessage('Wir konnten die angegebene Adresse nicht finden. Bitte prüfen Sie Ihre Eingaben.');
+            break;
+          default:
+            setErrorMessage(
+              error.details
+                ? `${error.message} (${error.details})`
+                : `${error.message} Bitte überprüfen Sie die Adresse und versuchen Sie es erneut.`,
+            );
+        }
+        return;
+      }
+
       setErrorMessage(
         error instanceof Error
           ? error.message
