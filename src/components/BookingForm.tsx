@@ -11,6 +11,8 @@ interface FormState {
   notes: string;
 }
 
+const getDefaultScheduledTime = () => new Date(Date.now() + 15 * 60000).toISOString().slice(0, 16);
+
 export function BookingForm() {
   const { addRide, isReady } = useDispatchData();
   const [formState, setFormState] = useState<FormState>({
@@ -18,7 +20,7 @@ export function BookingForm() {
     contactNumber: '',
     pickupAddress: '',
     dropoffAddress: '',
-    scheduledTime: new Date(Date.now() + 15 * 60000).toISOString().slice(0, 16),
+    scheduledTime: getDefaultScheduledTime(),
     passengers: 1,
     notes: '',
   });
@@ -53,6 +55,7 @@ export function BookingForm() {
         contactNumber: '',
         pickupAddress: '',
         dropoffAddress: '',
+        scheduledTime: getDefaultScheduledTime(),
         passengers: 1,
         notes: '',
       }));
