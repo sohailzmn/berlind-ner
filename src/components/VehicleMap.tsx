@@ -107,6 +107,16 @@ export function VehicleMap({ drivers, rides }: { drivers: Driver[]; rides: Ride[
             opacity: 0.6,
           },
         ).addTo(routeLayer);
+        if (typeof ride.routeDistanceKm === 'number' || typeof ride.routeDurationMin === 'number') {
+          const distanceText =
+            typeof ride.routeDistanceKm === 'number' ? `${ride.routeDistanceKm.toFixed(1)} km` : undefined;
+          const durationText =
+            typeof ride.routeDurationMin === 'number' ? `ca. ${Math.round(ride.routeDurationMin)} Minuten` : undefined;
+          const text = [distanceText, durationText].filter(Boolean).join(' · ');
+          if (text) {
+            polyline.bindPopup(`<strong>Disposition</strong><br />${text}`);
+          }
+        }
         latLngBounds.extend(polyline.getBounds());
       }
     });

@@ -156,6 +156,22 @@ export function DriverPage() {
                         <dt className="font-medium text-slate-500">Kontakt</dt>
                         <dd>{ride.contactNumber}</dd>
                       </div>
+                      {typeof ride.routeDistanceKm === 'number' || typeof ride.routeDurationMin === 'number' ? (
+                        <div className="sm:col-span-2">
+                          <dt className="font-medium text-slate-500">Route laut Disposition</dt>
+                          <dd>
+                            {typeof ride.routeDistanceKm === 'number'
+                              ? `${ride.routeDistanceKm.toFixed(1)} km`
+                              : null}
+                            {typeof ride.routeDistanceKm === 'number' && typeof ride.routeDurationMin === 'number'
+                              ? ' · '
+                              : null}
+                            {typeof ride.routeDurationMin === 'number'
+                              ? `ca. ${Math.round(ride.routeDurationMin)} Minuten`
+                              : null}
+                          </dd>
+                        </div>
+                      ) : null}
                     </dl>
                     {ride.notes ? <p className="mt-3 text-sm text-slate-500">Hinweis: {ride.notes}</p> : null}
                     <div className="mt-4 flex flex-wrap gap-2 text-sm">

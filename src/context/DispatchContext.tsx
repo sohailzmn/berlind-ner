@@ -37,6 +37,8 @@ export interface Ride {
   status: RideStatus;
   driverId?: string;
   route?: Coordinates[];
+  routeDistanceKm?: number;
+  routeDurationMin?: number;
 }
 
 export interface Driver {
@@ -136,24 +138,39 @@ const geocodeAddress = async (address: string): Promise<LocationPoint> => {
   };
 };
 
-const fetchRoute = async (from: Coordinates, to: Coordinates): Promise<Coordinates[]> => {
+const fetchRoute = async (
+  from: Coordinates,
+  to: Coordinates,
+): Promise<{ coordinates: Coordinates[]; distanceKm?: number; durationMin?: number }> => {
   const url = `${OSRM_BASE}/${from.lng},${from.lat};${to.lng},${to.lat}?overview=full&geometries=geojson`;
   const response = await fetch(url);
 
   if (!response.ok) {
-    return [from, to];
+    return { coordinates: [from, to] };
   }
 
   const data: {
-    routes?: Array<{ geometry?: { coordinates?: Array<[number, number]> } }>;
+    routes?: Array<{
+      geometry?: { coordinates?: Array<[number, number]> };
+      distance?: number;
+      duration?: number;
+    }>;
   } = await response.json();
 
   const geometry = data.routes?.[0]?.geometry?.coordinates;
   if (!geometry || geometry.length === 0) {
-    return [from, to];
+    return { coordinates: [from, to] };
   }
 
-  return geometry.map(([lng, lat]) => ({ lat, lng }));
+  const coordinates = geometry.map(([lng, lat]) => ({ lat, lng }));
+  const distance = data.routes?.[0]?.distance;
+  const duration = data.routes?.[0]?.duration;
+
+  return {
+    coordinates,
+    distanceKm: typeof distance === 'number' ? Number(distance / 1000) : undefined,
+    durationMin: typeof duration === 'number' ? Number(duration / 60) : undefined,
+  };
 };
 
 const mapDriverStatus = (rides: Ride[], driverId: string, fallback: DriverStatus): DriverStatus => {
@@ -179,6 +196,7 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
   const [rides, setRides] = useState<Ride[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const simulationsRef = useRef<Record<string, SimulationState>>({});
+  const pendingRouteEnrichment = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     let cancelled = false;
@@ -262,7 +280,9 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
                 createdAt: new Date(Date.now() - index * 15 * 60000).toISOString(),
                 status: 'offen',
                 driverId: undefined,
-                route,
+                route: route.coordinates,
+                routeDistanceKm: route.distanceKm,
+                routeDurationMin: route.durationMin,
               });
             } catch (error) {
               console.error('Fehler beim Initialisieren einer Fahrt', error);
@@ -333,7 +353,9 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
       notes: rideInput.notes,
       createdAt: new Date().toISOString(),
       status: 'offen',
-      route,
+      route: route.coordinates,
+      routeDistanceKm: route.distanceKm,
+      routeDurationMin: route.durationMin,
     };
 
     setRides((prev) => [ride, ...prev]);
@@ -376,28 +398,28 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
       const nextDriverId = driverId || undefined;
 
       setRides((prev) => {
-      updatedRides = prev.map((ride) =>
-        ride.id === rideId
-          ? {
-              ...ride,
-              driverId: nextDriverId,
-              status:
-                ride.status === 'abgeschlossen'
-                  ? ride.status
-                  : nextDriverId
-                  ? ride.status === 'unterwegs'
-                    ? 'unterwegs'
-                    : 'zugewiesen'
-                  : 'offen',
-            }
-          : ride,
-      );
-      return updatedRides;
-    });
+        updatedRides = prev.map((ride) =>
+          ride.id === rideId
+            ? {
+                ...ride,
+                driverId: nextDriverId,
+                status:
+                  ride.status === 'abgeschlossen'
+                    ? ride.status
+                    : nextDriverId
+                    ? ride.status === 'unterwegs'
+                      ? 'unterwegs'
+                      : 'zugewiesen'
+                    : 'offen',
+              }
+            : ride,
+        );
+        return updatedRides;
+      });
 
-    if (nextDriverId) {
-      updateDriverStatus(nextDriverId, 'eingeteilt', updatedRides);
-    }
+      if (nextDriverId) {
+        updateDriverStatus(nextDriverId, 'eingeteilt', updatedRides);
+      }
 
       if (previousDriverId && previousDriverId !== nextDriverId) {
         updateDriverStatus(previousDriverId, 'frei', updatedRides);
@@ -413,17 +435,17 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
       setRides((prev) => {
         updatedRides = prev.map((ride) => {
           if (ride.id === rideId) {
-          updatedRide = { ...ride, status };
-          return updatedRide;
-        }
-        return ride;
+            updatedRide = { ...ride, status };
+            return updatedRide;
+          }
+          return ride;
+        });
+        return updatedRides;
       });
-      return updatedRides;
-    });
 
-    if (!updatedRide?.driverId) {
-      return;
-    }
+      if (!updatedRide?.driverId) {
+        return;
+      }
 
       const driverId = updatedRide.driverId;
       const fallback: DriverStatus =
@@ -450,15 +472,26 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
       if (!ride.driverId) return;
       if (simulationsRef.current[ride.id]) return;
 
-      const coordinates = ride.route ?? (await fetchRoute(ride.pickup.coordinates, ride.dropoff.coordinates));
-      if (coordinates.length === 0) {
-        return;
+      let coordinates = ride.route;
+      if (!coordinates || coordinates.length === 0) {
+        const route = await fetchRoute(ride.pickup.coordinates, ride.dropoff.coordinates);
+        coordinates = route.coordinates;
+        setRides((prev) =>
+          prev.map((item) =>
+            item.id === ride.id
+              ? {
+                  ...item,
+                  route: route.coordinates,
+                  routeDistanceKm: route.distanceKm ?? item.routeDistanceKm,
+                  routeDurationMin: route.durationMin ?? item.routeDurationMin,
+                }
+              : item,
+          ),
+        );
       }
 
-      if (!ride.route) {
-        setRides((prev) =>
-          prev.map((item) => (item.id === ride.id ? { ...item, route: coordinates } : item)),
-        );
+      if (!coordinates || coordinates.length === 0) {
+        return;
       }
 
       updateDriverLocation(ride.driverId, coordinates[0]);
@@ -485,6 +518,50 @@ export function DispatchProvider({ children }: { children: ReactNode }) {
     },
     [stopSimulation, updateDriverLocation, updateRideStatus],
   );
+
+  useEffect(() => {
+    if (!isReady) return;
+
+    rides.forEach((ride) => {
+      const needsRoute =
+        !ride.route ||
+        ride.route.length === 0 ||
+        typeof ride.routeDistanceKm !== 'number' ||
+        typeof ride.routeDurationMin !== 'number';
+
+      if (!needsRoute) {
+        return;
+      }
+
+      if (pendingRouteEnrichment.current.has(ride.id)) {
+        return;
+      }
+
+      pendingRouteEnrichment.current.add(ride.id);
+
+      fetchRoute(ride.pickup.coordinates, ride.dropoff.coordinates)
+        .then((route) => {
+          setRides((prev) =>
+            prev.map((item) =>
+              item.id === ride.id
+                ? {
+                    ...item,
+                    route: route.coordinates,
+                    routeDistanceKm: route.distanceKm ?? item.routeDistanceKm,
+                    routeDurationMin: route.durationMin ?? item.routeDurationMin,
+                  }
+                : item,
+            ),
+          );
+        })
+        .catch((error) => {
+          console.error('Fehler beim Nachladen der Route', error);
+        })
+        .finally(() => {
+          pendingRouteEnrichment.current.delete(ride.id);
+        });
+    });
+  }, [isReady, rides]);
 
   useEffect(() => {
     rides.forEach((ride) => {
